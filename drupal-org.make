@@ -50,6 +50,8 @@ projects[module_filter][download][url] = "/opt/tmp/make_local/module_filter"
 projects[openidadmin][download][type] = "copy"
 projects[openidadmin][download][url] = "/opt/tmp/make_local/openidadmin"
 
+; Off in the panel. Kept for one release: an older settings feature still
+; depends on it, and Drupal can only switch off a module it finds.
 ; https://ftp.drupal.org/files/projects/overlay_paths-7.x-1.3.tar.gz
 projects[overlay_paths][download][type] = "copy"
 projects[overlay_paths][download][url] = "/opt/tmp/make_local/overlay_paths"

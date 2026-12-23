@@ -15,7 +15,6 @@ dependencies[] = filter
 dependencies[] = help
 dependencies[] = menu
 dependencies[] = node
-dependencies[] = overlay
 dependencies[] = system
 dependencies[] = user
 
@@ -48,7 +47,6 @@ dependencies[] = ctools
 dependencies[] = environment_indicator
 dependencies[] = fe_block
 dependencies[] = features
-dependencies[] = overlay_paths
 dependencies[] = revision_deletion
 dependencies[] = strongarm
 dependencies[] = userprotect

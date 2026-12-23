@@ -325,3 +325,47 @@ function hostmaster_place_blocks($theme) {
   $query->execute();
 
 }
+
+/**
+ * Switch Overlay and Overlay Paths off, unless an enabled module needs them.
+ *
+ * module_disable() takes every module that depends on the ones it is given
+ * with it. A settings feature that still lists Overlay would go off too, with
+ * the panel's permissions and variables, so nothing is touched while such a
+ * module is on. BOA calls this at the end of every upgrade: Overlay goes off
+ * at the first one that finds nothing left that needs it.
+ *
+ * @return array
+ *   Names of the enabled modules that need Overlay; empty when it is off.
+ */
+function hostmaster_overlay_off() {
+  $overlay = array('overlay_paths', 'overlay');
+  $data = system_rebuild_module_data();
+  $needed_by = array();
+  foreach ($overlay as $module) {
+    if (!module_exists($module) || empty($data[$module]->required_by)) {
+      continue;
+    }
+    foreach (array_keys($data[$module]->required_by) as $dependent) {
+      // The profile never blocks: module_disable() leaves it on.
+      if (!in_array($dependent, $overlay) && $dependent != drupal_get_profile() && module_exists($dependent)) {
+        $needed_by[$dependent] = $dependent;
+      }
+    }
+  }
+  if (!$needed_by) {
+    module_disable($overlay);
+  }
+  return array_values($needed_by);
+}
+
+/**
+ * Open confirm forms and task logs as full pages: switch Overlay off.
+ */
+function hostmaster_update_7000() {
+  $needed_by = hostmaster_overlay_off();
+  if ($needed_by) {
+    return t('Overlay stays on, these modules still need it: @modules. The next upgrade tries again.', array('@modules' => implode(', ', $needed_by)));
+  }
+  return t('Overlay is off: confirm forms and task logs open as full pages.');
+}
