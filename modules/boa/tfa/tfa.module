@@ -19,14 +19,6 @@ function tfa_menu() {
     'file' => 'tfa.form.inc',
   );
 
-  $items['admin/config/people/tfa'] = array(
-    'title' => 'Two-factor Authentication',
-    'description' => 'TFA process and plugin settings',
-    'page callback' => 'drupal_get_form',
-    'page arguments' => array('tfa_admin_settings'),
-    'access arguments' => array('admin tfa settings'),
-    'file' => 'tfa.admin.inc',
-  );
   return $items;
 }
 
@@ -42,19 +34,6 @@ function tfa_entry_access($account, $url_hash) {
     return FALSE;
   }
   return $hash === $url_hash && !empty($context) && $context['uid'] === $account->uid;
-}
-
-/**
- * Implements hook_permission().
- */
-function tfa_permission() {
-  return array(
-    'admin tfa settings' => array(
-      'title' => t('Administer TFA'),
-      'description' => t('Configure two-factor authentication settings.'),
-      'restrict access' => TRUE,
-    ),
-  );
 }
 
 /**

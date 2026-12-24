@@ -1,7 +1,8 @@
 name = "Two-factor Authentication (TFA)"
 description = Pluggable provider of second factor authentication for Drupal
 core = 7.x
-configure = admin/config/people/tfa
+; Switched on and off by the server's administrator, never on the modules page.
+hidden = TRUE
 
 files[] = tfa.inc
 files[] = tests/tfa.test
