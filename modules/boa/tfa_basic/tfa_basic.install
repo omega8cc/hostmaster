@@ -252,15 +252,43 @@ function tfa_basic_update_7004() {
 }
 
 /**
+ * Take over what else the release may have left on such a panel.
+ */
+function tfa_basic_update_7005() {
+  // Its settings page offered ways that are left out here. A sign-in without
+  // a main way that exists ends in a PHP error, whoever signs in.
+  variable_set('tfa_validate_plugin', 'tfa_basic_totp');
+  variable_set('tfa_fallback_plugins', array('tfa_basic_recovery_code'));
+  variable_set('tfa_login_plugins', array());
+  // It stored the app's key after the first step of its set-up and asked for a
+  // code from then on, whether the rest was done or not.
+  $uids = db_query('SELECT s.uid FROM {tfa_totp_seed} s LEFT JOIN {tfa_user_settings} u ON u.uid = s.uid AND u.status = 1 WHERE u.uid IS NULL')->fetchCol();
+  foreach ($uids as $uid) {
+    db_merge('tfa_user_settings')
+      ->key(array('uid' => $uid))
+      ->fields(array(
+        'saved' => REQUEST_TIME,
+        'status' => 1,
+        'data' => json_encode(array('plugins' => array('tfa_basic_totp'))),
+      ))
+      ->execute();
+  }
+}
+
+/**
  * Implements hook_enable().
  *
  * The key is made here and nowhere else, so it is in no command line and no
  * log. Switched off and on again, the module finds the one it had.
  */
 function tfa_basic_enable() {
-  if (strlen(tfa_basic_secret_key()) < 32) {
+  if (tfa_basic_secret_key() === '') {
     variable_set('tfa_basic_secret_key', substr(drupal_random_key(), 0, 32));
   }
+  // tfa_basic_set_mode() switches the sign-in on, and has to know that it was
+  // off. It still says on where an upgrade came without the module, or the
+  // release was disabled: neither runs tfa_basic_disable().
+  variable_set('tfa_enabled', 0);
 }
 
 /**

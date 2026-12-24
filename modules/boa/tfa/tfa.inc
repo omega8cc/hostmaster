@@ -621,7 +621,7 @@ abstract class TfaBasePlugin {
    *   The encrypted text.
    */
   protected function encrypt($text) {
-    if (!extension_loaded('openssl') || strlen((string) $this->encryptionKey) < 32) {
+    if (!extension_loaded('openssl') || (string) $this->encryptionKey === '') {
       throw new Exception('The second sign-in step cannot store its data: no OpenSSL in PHP, or no key.');
     }
     $iv = drupal_random_bytes(16);

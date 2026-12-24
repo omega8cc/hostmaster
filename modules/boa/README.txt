@@ -6,10 +6,10 @@ releases for Drupal 7 on drupal.org, so the profile holds its own copies, and a
 panel always has the ones that belong to it. Nothing downloads them.
 
   Folder      Ours            Made from
-  tfa         7.x-2.4-boa.1   tfa 7.x-2.4, drupal.org, 2 October 2024
+  tfa         7.x-2.4-boa.2   tfa 7.x-2.4, drupal.org, 2 October 2024
                               sha256 of the tarball: 6113a4198c423515251f08426402cd18
                                                      13f78bf304f66a4e3b72a4b3078406ed
-  tfa_basic   7.x-1.3-boa.1   tfa_basic 7.x-1.3, gitlab.com/tag1consulting/public/tfa_basic,
+  tfa_basic   7.x-1.3-boa.2   tfa_basic 7.x-1.3, gitlab.com/tag1consulting/public/tfa_basic,
                               branch 7.x-1.x-d7es, 16 July 2025, commit
                               099355ac9db8e385ed4ccc22574b3c84e3a1fc0a
 
@@ -22,7 +22,10 @@ They are off in every panel until the administrator of the server switches
 two-factor sign-in on. One kind of panel has them on without that: its package
 brought tfa 7.x-2.1 and tfa_basic 7.x-1.1 until October 2026, off, and somebody
 switched them on in its list of modules. There they stay on, and what the
-accounts set up goes on working. The security notices they answer:
+accounts set up goes on working, with the app and the recovery codes as the two
+ways. What tfa 7.x-2.0 hid with Mcrypt, until March 2021, cannot be read: such
+an account is refused until its second step is switched off for it. The security
+notices they answer:
 
   SA-CONTRIB-2024-043  a new session before the code is asked for: in tfa 7.x-2.4
   SA-CONTRIB-2025-085  nobody reads another account's recovery codes: in tfa_basic
@@ -68,8 +71,8 @@ tfa_basic
     release refused the sign-in.
   - Keys and codes are hidden with a key of the module's own, kept in the database
     with them, so that a moved or restored panel still reads them. On a
-    panel that had the release on it is the key the release used, Drupal's
-    private one unless it was given another.
+    panel that had the release on it is the key the release used: Drupal's
+    private one, or the one it was given, however short.
   - tfa_basic_check_sign_in() for a sign-in that has no page, and the Drush commands
     two-factor-off, two-factor-state and two-factor-mode.
   - The rows of a deleted account go with it.
