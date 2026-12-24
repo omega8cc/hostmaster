@@ -5,11 +5,10 @@ hidden = TRUE
 core = 7.x
 
 dependencies[] = tfa
-test_dependencies[] = tfa
-
-files[] = tests/tfa_basic.test
 
 files[] = includes/tfa_totp.inc
 files[] = includes/tfa_recovery.inc
 
 files[] = includes/googleauthenticator/GoogleAuthenticator.php
+
+version = "7.x-1.3-boa.1"

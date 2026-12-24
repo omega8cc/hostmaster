@@ -16,8 +16,7 @@ class TfaBasicRecoveryCode extends TfaBasePlugin implements TfaValidationPluginI
 
   public function __construct(array $context) {
     parent::__construct($context);
-    // Set in settings.php.
-    $this->encryptionKey = variable_get('tfa_basic_secret_key', drupal_get_private_key());
+    $this->encryptionKey = tfa_basic_secret_key();
   }
 
   /**
@@ -34,18 +33,17 @@ class TfaBasicRecoveryCode extends TfaBasePlugin implements TfaValidationPluginI
   public function getForm(array $form, array &$form_state) {
     $form['recover'] = array(
       '#type' => 'textfield',
-      '#title' => t('Enter one of your recovery codes'),
+      '#title' => t('One of your recovery codes'),
       '#required' => TRUE,
-      '#description' => t('Recovery codes were generated when you first set up TFA. Format: XXX XX XXX'),
-      '#attributes' => array('autocomplete' => 'off'),
+      '#description' => t('You got them when you set up two-factor sign-in. They look like 123 45 678, and each works once. Without one, ask the administrator of the server.'),
+      '#size' => 16,
+      '#maxlength' => 20,
+      '#attributes' => array('autocomplete' => 'off', 'inputmode' => 'numeric', 'autofocus' => 'autofocus'),
     );
-    if (module_exists('elements')) {
-      $form['recover']['#type'] = 'numberfield';
-    }
     $form['actions']['#type'] = 'actions';
     $form['actions']['login'] = array(
       '#type' => 'submit',
-      '#value' => t('Verify'),
+      '#value' => t('Sign in'),
     );
     return $form;
   }
@@ -54,24 +52,24 @@ class TfaBasicRecoveryCode extends TfaBasePlugin implements TfaValidationPluginI
    * @copydoc TfaBasePlugin::validateForm()
    */
   public function validateForm(array $form, array &$form_state) {
-    return $this->validate($form_state['values']['recover']);
-  }
-
-  /**
-   * @copydoc TfaBasePlugin::finalize()
-   */
-  public function finalize() {
-    // Mark code as used.
-    if ($this->usedCode) {
-      $num = db_update('tfa_recovery_code')
-        ->fields(array('used' => REQUEST_TIME))
-        ->condition('id', $this->usedCode)
-        ->condition('uid', $this->context['uid'])
-        ->execute();
-      if ($num) {
-        watchdog('tfa_basic', 'Used TFA recovery code !id by user !uid', array('!id' => $this->usedCode, '!uid' => $this->context['uid']), WATCHDOG_NOTICE);
-      }
+    if (!$this->validate($form_state['values']['recover'])) {
+      return FALSE;
     }
+    // Used up here and not after the form: of two sign-ins with one code at
+    // the same moment only one changes the row.
+    $num = db_update('tfa_recovery_code')
+      ->fields(array('used' => REQUEST_TIME))
+      ->condition('id', $this->usedCode)
+      ->condition('uid', $this->context['uid'])
+      ->condition('used', 0)
+      ->execute();
+    if (!$num) {
+      $this->isValid = FALSE;
+      $this->errorMessages['recover'] = t('This recovery code is not right, or it was used already.');
+      return FALSE;
+    }
+    watchdog('tfa_basic', 'Used TFA recovery code !id by user !uid', array('!id' => $this->usedCode, '!uid' => $this->context['uid']), WATCHDOG_NOTICE);
+    return TRUE;
   }
 
   /**
@@ -92,7 +90,7 @@ class TfaBasicRecoveryCode extends TfaBasePlugin implements TfaValidationPluginI
         $encrypted = base64_decode($data->code);
         // trim() prevents extraneous escape characters.
         $code = trim($this->decrypt($encrypted));
-        if (!empty($code)) {
+        if (preg_match('/^\d{3} \d{2} \d{3}$/D', $code)) {
           $codes[$data->id] = $code;
         }
       }
@@ -108,11 +106,11 @@ class TfaBasicRecoveryCode extends TfaBasePlugin implements TfaValidationPluginI
     // Get codes and compare.
     $codes = $this->getCodes();
     if (empty($codes)) {
-      $this->errorMessages['code'] = t('You have no unused codes available.');
+      $this->errorMessages['recover'] = t('This account has no unused recovery code left. Please ask the administrator of the server.');
       return FALSE;
     }
     // Remove empty spaces.
-    $code = str_replace(' ', '', $code);
+    $code = preg_replace('/\s+/', '', $code);
     foreach ($codes as $id => $stored) {
       // Remove spaces from stored code.
       if (str_replace(' ', '', $stored) === $code) {
@@ -121,7 +119,7 @@ class TfaBasicRecoveryCode extends TfaBasePlugin implements TfaValidationPluginI
         return $this->isValid;
       }
     }
-    $this->errorMessages['code'] = t('Invalid recovery code.');
+    $this->errorMessages['recover'] = t('This recovery code is not right, or it was used already.');
     return $this->isValid;
   }
 
@@ -157,13 +155,14 @@ class TfaBasicRecoveryCodeSetup extends TfaBasicRecoveryCode implements TfaSetup
     $form['codes'] = array(
       '#type' => 'item',
       '#title' => t('Your recovery codes'),
-      '#description' => t('Print, save, or write down these codes for use in case you are without your application and need to log in.'),
+      '#description' => t('Print them or write them down now: they are not shown again. Each lets you in once, if your phone is lost or broken. Older ones stop working.'),
       '#markup' => theme('item_list', array('items' => $this->codes)),
       '#attributes' => array('class' => array('recovery-codes')),
     );
+    $form['actions']['#type'] = 'actions';
     $form['actions']['save'] = array(
       '#type' => 'submit',
-      '#value' => t('Save'),
+      '#value' => t('I have saved these codes'),
     );
 
     return $form;
@@ -209,18 +208,21 @@ class TfaBasicRecoveryCodeSetup extends TfaBasicRecoveryCode implements TfaSetup
   }
 
   /**
-   * Generate block of random digits.
+   * Generate block of random digits, each as likely as another.
    *
    * @param int $length
    * @return string
    */
   protected function generateBlock($length) {
     $block = '';
-    do {
-      $block .= ord(drupal_random_bytes(1));
-    } while (strlen($block) <= $length);
-
-    return substr($block, 0, $length);
+    while (strlen($block) < $length) {
+      $byte = ord(drupal_random_bytes(1));
+      // 250 to 255 would give the digits 0 to 5 more often.
+      if ($byte < 250) {
+        $block .= $byte % 10;
+      }
+    }
+    return $block;
   }
 
   /**

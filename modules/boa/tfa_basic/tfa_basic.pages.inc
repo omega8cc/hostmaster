@@ -1,195 +1,66 @@
 <?php
 
 /**
- * TFA Basic account setup overview page.
+ * @file
+ * The pages where an account sets up its second sign-in step.
+ */
+
+/**
+ * The account's page about its second step.
  */
 function tfa_basic_overview($form, &$form_state, $account) {
-
+  $path = 'user/' . $account->uid . '/security/tfa';
   $output['info'] = array(
-    '#type' => 'markup',
-    '#markup' => '<p>' . t('Two-factor authentication (TFA) provides additional security for your account. With TFA enabled, you log in to the site with a verification code in addition to your username and password.') . '</p>',
+    '#markup' => '<p>' . t('With two-factor sign-in you enter a code from an app after your password. Somebody who knows only your password cannot sign in as you.') . '</p>',
   );
-  $form_state['storage']['account'] = $account;
-  $user_tfa = tfa_basic_get_tfa_data($account);
-  $enabled = isset($user_tfa['status']) && $user_tfa['status'] ? TRUE : FALSE;
-
-  if (!empty($user_tfa)) {
-    if ($enabled) {
-      $status_text = t('Status: <strong>TFA enabled</strong>, set !time. <a href="!url">Disable TFA</a>', array('!time' => format_date($user_tfa['saved']), '!url' => url('user/' . $account->uid . '/security/tfa/disable')));
-    }
-    else {
-      $status_text = t('Status: <strong>TFA disabled</strong>, set !time.', array('!time' => format_date($user_tfa['saved'])));
-    }
+  if (!tfa_basic_enrolled($account)) {
     $output['status'] = array(
-      '#type' => 'markup',
-      '#markup' => '<p>' . $status_text . '</p>',
+      '#markup' => '<p>' . t('It is off for your account.') . '</p>',
+    );
+    $output['setup'] = array(
+      '#markup' => '<p>' . l(t('Set up two-factor sign-in'), $path . '/app-setup') . '</p>',
+    );
+    return $output;
+  }
+  $data = tfa_basic_get_tfa_data($account);
+  $recovery = new TfaBasicRecoveryCode(array('uid' => $account->uid));
+  $output['status'] = array(
+    '#markup' => '<p>' . t('It is <strong>on</strong> for your account since @date.', array('@date' => format_date($data['saved']))) . ' '
+      . format_plural(count($recovery->getCodes()), 'You have 1 unused recovery code.', 'You have @count unused recovery codes.') . '</p>',
+  );
+  $links = array(
+    l(t('Use another phone or app'), $path . '/app-setup'),
+    l(t('Get new recovery codes'), $path . '/recovery-codes'),
+  );
+  if (tfa_basic_disable_access($account)) {
+    $links[] = l(t('Switch it off'), $path . '/disable');
+  }
+  $output['links'] = array(
+    '#markup' => theme('item_list', array('items' => $links)),
+  );
+  if (tfa_basic_tfa_required($account)) {
+    $output['required'] = array(
+      '#markup' => '<p>' . t('This server requires it of administrators, so it cannot be switched off here.') . '</p>',
     );
   }
-
-  // Start with validate plugin setup.
-  if (!$enabled) {
-    $validate_plugin = variable_get('tfa_validate_plugin', '');
-    $output['setup'] = _tfa_basic_plugin_setup_form_overview($validate_plugin, $account, $user_tfa);
-  }
-  else {
-    // TOTP setup.
-    $output['app'] = _tfa_basic_plugin_setup_form_overview('tfa_basic_totp', $account, $user_tfa);
-    // Recovery codes.
-    $output['recovery'] = _tfa_basic_plugin_setup_form_overview('tfa_basic_recovery_code', $account, $user_tfa);
-  }
-
   return $output;
 }
 
 /**
- * Get TFA basic setup action links for use on overview page.
- *
- * @param string $plugin
- * @param object $account
- * @param array $user_tfa
- *
- * @return array
- *   Render array
+ * The form that switches the second step off for the own account.
  */
-function _tfa_basic_plugin_setup_form_overview($plugin, $account, array $user_tfa) {
-  // No output if the plugin isn't enabled.
-  if ($plugin !== variable_get('tfa_validate_plugin', '') &&
-    !in_array($plugin, variable_get('tfa_fallback_plugins', array())) &&
-    !in_array($plugin, variable_get('tfa_login_plugins', array()))) {
-    return array();
-  }
-  $enabled = isset($user_tfa['status']) && $user_tfa['status'] ? TRUE : FALSE;
-  $output = array();
-  switch ($plugin) {
-    case 'tfa_basic_totp':
-      $output = array(
-        'heading' => array(
-          '#theme' => 'html_tag',
-          '#tag' => 'h3',
-          '#value' => t('TFA application'),
-        ),
-        'description' => array(
-          '#theme' => 'html_tag',
-          '#tag' => 'p',
-          '#value' => t('Generate verification codes from a mobile or desktop application.'),
-        ),
-        'link' => array(
-          '#prefix' => '<p>',
-          '#theme' => 'link',
-          '#path' => 'user/' . $account->uid . '/security/tfa/app-setup',
-          '#text' => !$enabled ? t('Set up application') : t('Reset application'),
-          '#options' => array('attributes' => array(), 'html' => FALSE),
-          '#suffix' => '</p>',
-        ),
-      );
-      break;
-
-    case 'tfa_basic_recovery_code':
-      $recovery = new TfaBasicRecoveryCodeSetup(array('uid' => $account->uid));
-      $output = array(
-        'heading' => array(
-          '#theme' => 'html_tag',
-          '#tag' => 'h3',
-          '#value' => t('Recovery codes'),
-        ),
-        'description' => array(
-          '#theme' => 'html_tag',
-          '#tag' => 'p',
-          '#value' => t('Pre-generated, one-time-use codes intended as a fallback should other methods be unavailable.'),
-        ),
-      );
-      $recovery_codes = $recovery->getCodes();
-      if (empty($recovery_codes)) {
-        $codes_text = t('Get recovery codes');
-      }
-      else {
-        $path = 'user/' . $account->uid . '/security/tfa/recovery-codes-list';
-        $router_item = menu_get_item($path);
-        if ($router_item && $router_item['access']) {
-          $output['list'] = array(
-            '#prefix' => '<p>',
-            '#theme' => 'link',
-            '#path' => $path,
-            '#text' => t('View unused recovery codes'),
-            '#options' => array('attributes' => array(), 'html' => FALSE),
-            '#suffix' => '</p>',
-          );
-        }
-        $codes_text = t('Get new recovery codes');
-      }
-      $path = 'user/' . $account->uid . '/security/tfa/recovery-codes';
-      $router_item = menu_get_item($path);
-      if ($router_item && $router_item['access']) {
-        $output['link'] = array(
-          '#prefix' => '<p>',
-          '#theme' => 'link',
-          '#path' => $path,
-          '#text' => $codes_text,
-          '#options' => array('attributes' => array(), 'html' => FALSE),
-          '#suffix' => '</p>',
-        );
-      }
-      break;
-
-  }
-  return $output;
-}
-
 function tfa_basic_disable_form($form, &$form_state, $account) {
-  global $user;
-
   $form_state['storage']['account'] = $account;
-
-  if ($account->uid != $user->uid && user_access('administer users')) {
-    $preamble_desc = t('Are you sure you want to disable TFA on account %name?', array('%name' => $account->name));
-    $notice_desc = t('TFA settings and data will be lost. %name can re-enable TFA again from their profile.', array('%name' => $account->name));
-    if (tfa_basic_tfa_required($account)) {
-      drupal_set_message(t("This account is required to have TFA enabled per the 'require TFA' permission on one of their roles. Disabling TFA will remove their ability to log back into the site. If you continue, consider also removing the role so they can authenticate and setup TFA again."), 'warning');
-    }
-  }
-  else {
-    $preamble_desc = t('Are you sure you want to disable your two-factor authentication setup?');
-    $notice_desc = t("Your settings and data will be lost. You can re-enable two-factor authentication again from your profile.");
-    if (tfa_basic_tfa_required($account)) {
-      drupal_set_message(t('Your account must have at least one two-factor authentication method enabled. Continuing will disable your ability to log back into this site.'), 'warning');
-      $notice_desc = t('Your settings and data will be lost and you will be unable to log back into the site. To regain access contact a site administrator.');
-    }
-  }
-  $form['preamble'] = array(
-    '#prefix' => '<p class="preamble">',
-    '#suffix' => '</p>',
-    '#markup' => $preamble_desc,
-  );
   $form['notice'] = array(
-    '#prefix' => '<p class="preamble">',
-    '#suffix' => '</p>',
-    '#markup' => $notice_desc,
+    '#markup' => '<p>' . t('Your account will ask for the password alone. The app and your recovery codes will no longer work for it. You can set it up again at any time.') . '</p>',
   );
-
-  $form['account']['current_pass'] = array(
-    '#type' => 'password',
-    '#title' => t('Confirm your current password'),
-    '#description_display' => 'before',
-    '#size' => 25,
-    '#weight' => -5,
-    '#attributes' => array('autocomplete' => 'off'),
-    '#required' => TRUE,
-  );
-  $form['account']['mail'] = array(
-    '#type' => 'value',
-    '#value' => $account->mail,
-  );
+  $form['current_pass'] = _tfa_basic_password_field();
+  $form['actions'] = array('#type' => 'actions');
   $form['actions']['submit'] = array(
     '#type' => 'submit',
-    '#value' => t('Disable'),
+    '#value' => t('Switch off'),
   );
-  $form['actions']['cancel'] = array(
-    '#type' => 'submit',
-    '#value' => t('Cancel'),
-    '#limit_validation_errors' => array(),
-    '#submit' => array('tfa_basic_disable_form_submit'),
-  );
-
+  $form['actions']['cancel'] = _tfa_basic_cancel_button('tfa_basic_disable_form_submit');
   return $form;
 }
 
@@ -197,18 +68,7 @@ function tfa_basic_disable_form($form, &$form_state, $account) {
  * Disable form validate.
  */
 function tfa_basic_disable_form_validate($form, &$form_state) {
-  global $user;
-  $account = $form_state['storage']['account'];
-  // Allow administrators to disable TFA for another account.
-  if ($account->uid != $user->uid && user_access('administer users')) {
-    $account = $user;
-  }
-  // Check password. (from user.module user_validate_current_pass()).
-  require_once DRUPAL_ROOT . '/' . variable_get('password_inc', 'includes/password.inc');
-  $current_pass = user_check_password($form_state['values']['current_pass'], $account);
-  if (!$current_pass) {
-    form_set_error('current_pass', t("Incorrect password."));
-  }
+  _tfa_basic_check_password($form_state['storage']['account'], $form_state);
 }
 
 /**
@@ -216,186 +76,115 @@ function tfa_basic_disable_form_validate($form, &$form_state) {
  */
 function tfa_basic_disable_form_submit($form, &$form_state) {
   $account = $form_state['storage']['account'];
-  if ($form_state['values']['op'] === $form_state['values']['cancel']) {
-    drupal_set_message(t('TFA disable canceled.'));
-    $form_state['redirect'] = 'user/' . $account->uid . '/security/tfa';
-    return;
+  if ($form_state['values']['op'] !== $form_state['values']['cancel']) {
+    tfa_basic_switch_off($account);
+    drupal_set_message(t('Two-factor sign-in is switched off for your account.'));
   }
-  $params = array('account' => $account);
-  tfa_basic_setup_save_data($account, array('status' => FALSE));
-  // Delete TOTP code.
-  $totp = new TfaTotp(array('uid' => $account->uid));
-  $totp->deleteSeed();
-  // Delete recovery codes.
-  $recovery = new TfaBasicRecoveryCodeSetup(array('uid' => $account->uid));
-  $recovery->deleteCodes();
-
-  watchdog('tfa_basic', 'TFA disabled for user @name UID !uid', array(
-    '@name' => $account->name,
-    '!uid' => $account->uid,
-  ), WATCHDOG_NOTICE);
-
-  // E-mail account to inform user that it has been disabled.
-  drupal_mail('tfa_basic', 'tfa_basic_disabled_configuration', $account->mail, user_preferred_language($account), $params);
-
-  drupal_set_message(t('TFA has been disabled.'));
   $form_state['redirect'] = 'user/' . $account->uid . '/security/tfa';
 }
 
 /**
- * TFA setup form router.
+ * The set-up, a step a page: the password, the app, the recovery codes.
+ *
+ * An account that has a second step already changes the app or gets new codes,
+ * one step after its password. Nothing is stored before the last step.
  */
 function tfa_basic_setup_form($form, &$form_state, $account, $method = 'tfa_basic_totp') {
-  global $user;
-
   $form['account'] = array(
     '#type' => 'value',
     '#value' => $account,
   );
-  $tfa_data = tfa_basic_get_tfa_data($account);
-  $enabled = isset($tfa_data['status']) && $tfa_data['status'] ? TRUE : FALSE;
-
-  // Always require a password on the first time through.
   if (empty($form_state['storage'])) {
-    // Allow administrators to change TFA settings for another account.
-    if ($account->uid != $user->uid && user_access('administer users')) {
-      $current_pass_description = t('Enter your current password to alter TFA settings for account %name.', array('%name' => $account->name));
+    if (!tfa_basic_enrolled($account) && !empty($_SESSION['pass_reset_' . $account->uid])) {
+      // Signed in by a one-time link, which stands for a password the person
+      // does not know, here as on the page where the password is changed.
+      $form_state['storage'] = array();
+      _tfa_basic_first_step($form_state, $account, $method);
+      $form_state['cache'] = TRUE;
     }
     else {
-      $current_pass_description = t('Enter your current password to continue.');
-    }
-    $form['current_pass'] = array(
-      '#type' => 'password',
-      '#title' => t('Current password'),
-      '#size' => 25,
-      '#required' => TRUE,
-      '#description' => $current_pass_description,
-      '#attributes' => array('autocomplete' => 'off'),
-    );
-    $form['submit'] = array(
-      '#type' => 'submit',
-      '#value' => t('Confirm'),
-    );
-    $form['cancel'] = array(
-      '#type' => 'submit',
-      '#value' => t('Cancel'),
-      '#limit_validation_errors' => array(),
-      '#submit' => array('tfa_basic_setup_form_submit'),
-    );
-  }
-  else {
-    // If TFA is not enabled setup each plugin by using enabled plugins as form
-    // steps.
-    if (!$enabled && empty($form_state['storage']['steps'])) {
-      $form_state['storage']['full_setup'] = TRUE;
-      $steps = _tfa_basic_full_setup_steps($method);
-      $form_state['storage']['steps_left'] = $steps;
-      $form_state['storage']['steps_skipped'] = array();
-    }
-
-    // Override provided method if operating under multi-step.
-    if (isset($form_state['storage']['step_method'])) {
-      $method = $form_state['storage']['step_method'];
-    }
-    // Record methods progressed.
-    $form_state['storage']['steps'][] = $method;
-    $context = array('uid' => $account->uid);
-    switch ($method) {
-      case 'tfa_basic_totp':
-        drupal_set_title(t('TFA setup - Application'));
-        $setup_plugin = new TfaTotpSetup($context);
-        $tfa_setup = new TfaSetup($setup_plugin, $context);
-
-        if (!empty($tfa_data)) {
-          $form['disclaimer'] = array(
-            '#type' => 'markup',
-            '#markup' => '<p>' . t('Note: You should delete the old account in your mobile or desktop app before adding this new one.') . '</p>',
-          );
-        }
-        $form = $tfa_setup->getForm($form, $form_state);
-        $form_state['storage'][$method] = $tfa_setup;
-        break;
-
-      case 'tfa_basic_recovery_code':
-        drupal_set_title(t('TFA setup - Recovery codes'));
-        $setup_plugin = new TfaBasicRecoveryCodeSetup($context);
-        $tfa_setup = new TfaSetup($setup_plugin, $context);
-        $form = $tfa_setup->getForm($form, $form_state);
-        $form_state['storage'][$method] = $tfa_setup;
-        break;
-
-      // List previously saved recovery codes. Note, this is not a plugin.
-      case 'recovery_codes_list':
-        $recovery = new TfaBasicRecoveryCodeSetup(array('uid' => $account->uid));
-        $codes = $recovery->getCodes();
-
-        $output = theme('item_list', array('items' => $codes));
-        $output .= l(t('Return to account TFA overview'), 'user/' . $account->uid . '/security/tfa');
-        $form['output'] = array(
-          '#type' => 'markup',
-          '#markup' => $output,
+      if (tfa_basic_tfa_required($account) && !tfa_basic_enrolled($account)) {
+        $form['required'] = array(
+          '#markup' => '<p>' . t('This server requires two-factor sign-in of administrators. Set it up now to go on to the control panel. You need an authenticator app on your phone or computer.') . '</p>',
         );
-        // Return early.
-        return $form;
-
-      default:
-        break;
-    }
-    // Provide skip button under full setup.
-    if (isset($form_state['storage']['full_setup']) && count($form_state['storage']['steps']) > 1) {
-      $count = count($form_state['storage']['steps_left']);
-      $form['actions']['skip'] = array(
+      }
+      $form['current_pass'] = _tfa_basic_password_field();
+      $form['actions'] = array('#type' => 'actions');
+      $form['actions']['submit'] = array(
         '#type' => 'submit',
-        '#value' => $count > 0 ? t('Skip') : t('Skip and finish'),
-        '#limit_validation_errors' => array(),
-        '#submit' => array('tfa_basic_setup_form_submit'),
+        '#value' => t('Continue'),
       );
+      $form['actions']['cancel'] = _tfa_basic_cancel_button('tfa_basic_setup_form_submit');
+      return $form;
     }
-    // Provide cancel button on first step or single steps.
-    else {
-      $form['actions']['cancel'] = array(
-        '#type' => 'submit',
-        '#value' => t('Cancel'),
-        '#limit_validation_errors' => array(),
-        '#submit' => array('tfa_basic_setup_form_submit'),
-      );
-    }
-    // Record the method in progress regardless of whether in full setup.
-    $form_state['storage']['step_method'] = $method;
   }
 
+  $step = $form_state['storage']['step'];
+  if (!isset($form_state['storage'][$step])) {
+    $context = array('uid' => $account->uid);
+    $plugin = $step == 'tfa_basic_totp' ? new TfaTotpSetup($context) : new TfaBasicRecoveryCodeSetup($context);
+    $form_state['storage'][$step] = new TfaSetup($plugin, $context);
+  }
+  $form = $form_state['storage'][$step]->getForm($form, $form_state);
+  $form['actions']['cancel'] = _tfa_basic_cancel_button('tfa_basic_setup_form_submit');
   return $form;
+}
 
+/**
+ * Notes which steps come after the password.
+ */
+function _tfa_basic_first_step(&$form_state, $account, $method) {
+  $form_state['storage']['full_setup'] = !tfa_basic_enrolled($account);
+  $form_state['storage']['step'] = $form_state['storage']['full_setup'] ? 'tfa_basic_totp' : $method;
+}
+
+/**
+ * The field for the current password.
+ */
+function _tfa_basic_password_field() {
+  return array(
+    '#type' => 'password',
+    '#title' => t('Your current password'),
+    '#size' => 25,
+    '#required' => TRUE,
+    '#attributes' => array('autocomplete' => 'current-password', 'autofocus' => 'autofocus'),
+  );
+}
+
+/**
+ * The button that leaves a form without a change.
+ */
+function _tfa_basic_cancel_button($submit) {
+  return array(
+    '#type' => 'submit',
+    '#value' => t('Cancel'),
+    '#limit_validation_errors' => array(),
+    '#submit' => array($submit),
+    '#weight' => 10,
+  );
+}
+
+/**
+ * Checks the current password as user_validate_current_pass() does.
+ */
+function _tfa_basic_check_password($account, $form_state) {
+  require_once DRUPAL_ROOT . '/' . variable_get('password_inc', 'includes/password.inc');
+  if (!user_check_password($form_state['values']['current_pass'], $account)) {
+    form_set_error('current_pass', t('This is not your current password.'));
+  }
 }
 
 /**
  * Setup form validate.
  */
 function tfa_basic_setup_form_validate($form, &$form_state) {
-  global $user;
-  $account = $form['account']['#value'];
   if (isset($form_state['values']['current_pass'])) {
-    // Allow administrators to change TFA settings for another account.
-    if ($account->uid != $user->uid && user_access('administer users')) {
-      $account = $user;
-    }
-    // Check password. (from user.module user_validate_current_pass()).
-    require_once DRUPAL_ROOT . '/' . variable_get('password_inc', 'includes/password.inc');
-    $current_pass = user_check_password($form_state['values']['current_pass'], $account);
-    if (!$current_pass) {
-      form_set_error('current_pass', t("Incorrect password."));
-    }
-    return;
+    _tfa_basic_check_password($form['account']['#value'], $form_state);
   }
-  elseif (isset($form_state['values']['cancel']) && $form_state['values']['op'] === $form_state['values']['cancel']) {
-    return;
-  }
-  // Validate plugin form.
-  elseif (!empty($form_state['storage']['step_method'])) {
-    $method = $form_state['storage']['step_method'];
-    $tfa_setup = $form_state['storage'][$method];
-    if (!$tfa_setup->validateForm($form, $form_state)) {
-      foreach ($tfa_setup->getErrorMessages() as $element => $message) {
+  elseif (!empty($form_state['storage']['step'])) {
+    $setup = $form_state['storage'][$form_state['storage']['step']];
+    if (!$setup->validateForm($form, $form_state)) {
+      foreach ($setup->getErrorMessages() as $element => $message) {
         form_set_error($element, $message);
       }
     }
@@ -407,131 +196,58 @@ function tfa_basic_setup_form_validate($form, &$form_state) {
  */
 function tfa_basic_setup_form_submit($form, &$form_state) {
   $account = $form['account']['#value'];
-
-  // Cancel button.
-  if (isset($form_state['values']['cancel']) && $form_state['values']['op'] === $form_state['values']['cancel']) {
-    drupal_set_message(t('TFA setup canceled.'));
-    $form_state['redirect'] = 'user/' . $account->uid . '/security/tfa';
+  $form_state['redirect'] = 'user/' . $account->uid . '/security/tfa';
+  if ($form_state['values']['op'] === $form_state['values']['cancel']) {
+    drupal_set_message(t('Nothing was changed.'));
     return;
   }
-  // Password validation.
   if (isset($form_state['values']['current_pass'])) {
-    $form_state['storage']['pass_confirmed'] = TRUE;
+    _tfa_basic_first_step($form_state, $account, $form_state['build_info']['args'][1]);
     $form_state['rebuild'] = TRUE;
     return;
   }
-  // Submitting a plugin form.
-  elseif (!empty($form_state['storage']['step_method'])) {
-    $method = $form_state['storage']['step_method'];
-    $skipped_method = FALSE;
-
-    // Support skipping optional steps when in full setup.
-    if (isset($form_state['values']['skip']) && $form_state['values']['op'] === $form_state['values']['skip']) {
-      $skipped_method = $method;
-      $form_state['storage']['steps_skipped'][] = $method;
-      unset($form_state['storage'][$method]);
-    }
-
-    // Trigger multi-step if in full setup.
-    if (!empty($form_state['storage']['full_setup'])) {
-      _tfa_basic_set_next_step($form_state, $method, $skipped_method);
-    }
-
-    // Plugin form submit.
-    if (!empty($form_state['storage'][$method])) {
-      $setup_class = $form_state['storage'][$method];
-      if (!$setup_class->submitForm($form, $form_state)) {
-        drupal_set_message(t('There was an error during TFA setup. Your settings have not been saved.'), 'error');
-        $form_state['redirect'] = 'user/' . $account->uid . '/security/tfa';
-        return;
-      }
-    }
-
-    // Return if multi-step.
-    if (isset($form_state['rebuild']) && $form_state['rebuild']) {
-      return;
-    }
-    // Else, setup complete and return to overview page.
-    drupal_set_message(t('TFA setup complete.'));
-    $form_state['redirect'] = 'user/' . $account->uid . '/security/tfa';
-
-    // Log and notify if this was full setup.
-    if (!empty($form_state['storage']['full_setup'])) {
-      $data = array(
-        'plugins' => array_diff($form_state['storage']['steps'], $form_state['storage']['steps_skipped']),
-      );
-      tfa_basic_setup_save_data($account, $data);
-      $params = array('account' => $account);
-      drupal_mail('tfa_basic', 'tfa_basic_tfa_enabled', $account->mail, user_preferred_language($account), $params);
-      watchdog('tfa_basic', 'TFA enabled for user @name UID !uid', array(
-        '@name' => $account->name,
-        '!uid' => $account->uid,
-      ), WATCHDOG_INFO);
-    }
+  $storage = &$form_state['storage'];
+  if (!$storage['full_setup'] && !tfa_basic_enrolled($account)) {
+    drupal_set_message(t('Two-factor sign-in was switched off for your account in the meantime. Nothing was saved. You can set it up again.'), 'warning');
+    return;
   }
-}
-
-/**
- * Steps eligble for TFA Basic setup.
- */
-function _tfa_basic_full_setup_steps() {
-  $steps = array();
-  $plugins = array(
-    'tfa_basic_totp',
-    'tfa_basic_recovery_code',
-  );
-  foreach ($plugins as $plugin) {
-    if ($plugin === variable_get('tfa_validate_plugin', '') ||
-      in_array($plugin, variable_get('tfa_fallback_plugins', array())) ||
-      in_array($plugin, variable_get('tfa_login_plugins', array()))) {
-      $steps[] = $plugin;
-    }
-  }
-  return $steps;
-}
-
-/**
- * Set form rebuild, next step, and message if any plugin steps left.
- */
-function _tfa_basic_set_next_step(&$form_state, $this_step, $skipped_step = FALSE) {
-  // Remove this step from steps left.
-  $form_state['storage']['steps_left'] = array_diff($form_state['storage']['steps_left'], array($this_step));
-  if (!empty($form_state['storage']['steps_left'])) {
-    // Contextual reporting.
-    $output = FALSE;
-    switch ($this_step) {
-      case 'tfa_basic_totp':
-        $output = $skipped_step ? t('Application codes not enabled.') : t('Application code verified.');
-        break;
-
-      case 'tfa_basic_recovery_code':
-        $output = $skipped_step ? t('Recovery codes not saved.') : t('Saved recovery codes.');
-        break;
-    }
-    $count = count($form_state['storage']['steps_left']);
-    $output .= ' ' . format_plural($count, 'One setup step remaining.', '@count TFA setup steps remain.', array('@count' => $count));
-    if ($output) {
-      drupal_set_message($output);
-    }
-
-    // Set next step and mark form for rebuild.
-    $next_step = array_shift($form_state['storage']['steps_left']);
-    $form_state['storage']['step_method'] = $next_step;
+  if ($storage['full_setup'] && $storage['step'] == 'tfa_basic_totp') {
+    // The app works. It counts once the person has the recovery codes too.
+    $storage['step'] = 'tfa_basic_recovery_code';
     $form_state['rebuild'] = TRUE;
+    return;
   }
-}
 
-/**
- * Output unused recovery codes.
- *
- * @param stdClass $account
- * @return string
- */
-function tfa_basic_recovery_codes_list($account) {
-  $recovery = new TfaBasicRecoveryCodeSetup(array('uid' => $account->uid));
-  $codes = $recovery->getCodes();
+  $steps = $storage['full_setup'] ? array('tfa_basic_totp', 'tfa_basic_recovery_code') : array($storage['step']);
+  $transaction = db_transaction();
+  try {
+    foreach ($steps as $step) {
+      $storage[$step]->submitForm($form, $form_state);
+    }
+    if ($storage['full_setup']) {
+      tfa_basic_setup_save_data($account, array('plugins' => $steps));
+    }
+  }
+  catch (Exception $e) {
+    $transaction->rollback();
+    watchdog_exception('tfa_basic', $e);
+    drupal_set_message(t('Two-factor sign-in could not be set up. Nothing was changed. Please tell the administrator of the server.'), 'error');
+    return;
+  }
+  unset($transaction);
 
-  $output = theme('item_list', array('items' => $codes));
-  $output .= l(t('Return to account TFA overview'), 'user/' . $account->uid . '/security/tfa');
-  return $output;
+  if (in_array('tfa_basic_totp', $steps)) {
+    // Who signed in without this app's codes signs in again, except here.
+    drupal_session_destroy_uid($account->uid);
+    drupal_session_regenerate();
+    tfa_forget_wrong_codes($account);
+    module_invoke_all('tfa_basic_set_up', $account);
+    drupal_mail('tfa_basic', 'tfa_basic_tfa_enabled', $account->mail, user_preferred_language($account), array('account' => $account));
+    watchdog('tfa_basic', 'Two-factor sign-in set up for %name.', array('%name' => $account->name), WATCHDOG_NOTICE);
+  }
+  drupal_set_message($storage['full_setup'] ? t('Two-factor sign-in is on for your account. From now on it asks for a code after your password.') : t('Your change is saved.'));
+  if (!empty($_SESSION['pass_reset_' . $account->uid])) {
+    // On to where the one-time link was leading: a new password.
+    $form_state['redirect'] = array('user/' . $account->uid . '/edit', array('query' => array('pass-reset-token' => $_SESSION['pass_reset_' . $account->uid])));
+  }
 }

@@ -1,13 +1,21 @@
 <?php
 
 /**
+ * @file
+ * The second step of the sign-in: a code from an app, or a recovery code.
+ *
+ * Each account sets it up for itself. BOA switches it on for a panel, and may
+ * require it of the administrator role (tfa_basic_set_mode()).
+ */
+
+/**
  * Implements hook_permission().
  */
 function tfa_basic_permission() {
   return array(
     'setup own tfa' => array(
-      'title' => t('Set up TFA for account'),
-      'description' => t('Allow users to set up TFA for their account. Users with "administer users" permission can edit other account\'s TFA.'),
+      'title' => t('Set up two-factor sign-in'),
+      'description' => t('For the own account only.'),
     ),
   );
 }
@@ -19,47 +27,38 @@ function tfa_basic_menu() {
   $items = array();
 
   $items['user/%user/security/tfa'] = array(
-    'title' => 'Security',
+    'title' => 'Two-factor sign-in',
     'page callback' => 'drupal_get_form',
     'page arguments' => array('tfa_basic_overview', 1),
-    'access callback' => 'tfa_basic_admin_setup_access',
-    'access arguments' => array(1, 'setup own tfa'),
+    'access callback' => 'tfa_basic_setup_access',
+    'access arguments' => array(1),
     'type' => MENU_LOCAL_TASK,
     'file' => 'tfa_basic.pages.inc',
   );
   $items['user/%user/security/tfa/disable'] = array(
-    'title' => 'TFA disable',
+    'title' => 'Switch off two-factor sign-in',
     'page callback' => 'drupal_get_form',
     'page arguments' => array('tfa_basic_disable_form', 1),
-    'access callback' => 'tfa_basic_admin_setup_access',
-    'access arguments' => array(1, 'setup own tfa'),
+    'access callback' => 'tfa_basic_disable_access',
+    'access arguments' => array(1),
     'type' => MENU_CALLBACK,
     'file' => 'tfa_basic.pages.inc',
   );
   $items['user/%user/security/tfa/app-setup'] = array(
-    'title' => 'TFA setup',
+    'title' => 'Set up two-factor sign-in',
     'page callback' => 'drupal_get_form',
     'page arguments' => array('tfa_basic_setup_form', 1, 'tfa_basic_totp'),
     'access callback' => 'tfa_basic_setup_access',
-    'access arguments' => array(1, 'setup own tfa'),
+    'access arguments' => array(1),
     'type' => MENU_CALLBACK,
     'file' => 'tfa_basic.pages.inc',
   );
   $items['user/%user/security/tfa/recovery-codes'] = array(
-    'title' => 'TFA setup',
+    'title' => 'New recovery codes',
     'page callback' => 'drupal_get_form',
     'page arguments' => array('tfa_basic_setup_form', 1, 'tfa_basic_recovery_code'),
-    'access callback' => 'tfa_basic_setup_access',
-    'access arguments' => array(1, 'setup own tfa'),
-    'type' => MENU_CALLBACK,
-    'file' => 'tfa_basic.pages.inc',
-  );
-  $items['user/%user/security/tfa/recovery-codes-list'] = array(
-    'title' => 'TFA - Unused recovery codes',
-    'page callback' => 'drupal_get_form',
-    'page arguments' => array('tfa_basic_setup_form', 1, 'recovery_codes_list'),
-    'access callback' => 'tfa_basic_setup_access',
-    'access arguments' => array(1, 'setup own tfa'),
+    'access callback' => 'tfa_basic_codes_access',
+    'access arguments' => array(1),
     'type' => MENU_CALLBACK,
     'file' => 'tfa_basic.pages.inc',
   );
@@ -68,34 +67,49 @@ function tfa_basic_menu() {
 }
 
 /**
- * Access control for TFA setup.
+ * Whether the set-up pages of an account open: to the account itself alone.
  *
- * @param object $account
- *   The account for which access is checked.
- * @param string $permission
- *   The permission to check for.
- * @return bool
- *   Whether the user has access.
+ * Who administers accounts has no say here, or one of them could take the
+ * second step away from an administrator. A lost phone is for the server's
+ * administrator (drush two-factor-off).
  */
-function tfa_basic_setup_access($account, $permission = '') {
+function tfa_basic_setup_access($account) {
   global $user;
-  return $user->uid == $account->uid && user_access($permission);
+  return variable_get('tfa_enabled', 0) && $user->uid > 0 && $user->uid == $account->uid
+    && (user_access('setup own tfa') || tfa_basic_tfa_required($account));
 }
 
 /**
- * Access control for TFA setup, where admin users have access.
- *
- * @param object $account
- *   The account for which access is checked.
- * @param string $permission
- *   The permission to check for.
- *
- * @return bool
- *   Whether the user has access.
+ * Whether an account may ask for new recovery codes.
  */
-function tfa_basic_admin_setup_access($account, $permission = '') {
-  $administer_users = user_access('administer users') && $account->uid > 0;
-  return $administer_users || tfa_basic_setup_access($account, $permission);
+function tfa_basic_codes_access($account) {
+  return tfa_basic_setup_access($account) && tfa_basic_enrolled($account);
+}
+
+/**
+ * Whether an account may switch its second step off.
+ */
+function tfa_basic_disable_access($account) {
+  return tfa_basic_codes_access($account) && !tfa_basic_tfa_required($account);
+}
+
+/**
+ * Implements hook_init().
+ *
+ * Who has to have a second step and has none yet gets to the set-up page and
+ * out of the panel, nowhere else.
+ */
+function tfa_basic_init() {
+  global $user;
+  if (empty($user->uid) || drupal_is_cli() || !variable_get('tfa_enabled', 0)
+    || !tfa_basic_tfa_required($user) || tfa_basic_enrolled($user)) {
+    return;
+  }
+  $setup = 'user/' . $user->uid . '/security/tfa/app-setup';
+  if (!in_array(current_path(), array($setup, 'user/logout'), TRUE)) {
+    unset($_GET['destination']);
+    drupal_goto($setup);
+  }
 }
 
 /**
@@ -107,6 +121,15 @@ function tfa_basic_cron() {
   db_delete('tfa_accepted_code')
     ->condition('time_accepted', REQUEST_TIME - $accepted_expiration, '<')
     ->execute();
+}
+
+/**
+ * Implements hook_user_delete().
+ */
+function tfa_basic_user_delete($account) {
+  foreach (array('tfa_user_settings', 'tfa_totp_seed', 'tfa_recovery_code', 'tfa_accepted_code') as $table) {
+    db_delete($table)->condition('uid', $account->uid)->execute();
+  }
 }
 
 /**
@@ -147,51 +170,131 @@ function tfa_basic_recovery_code_create($context) {
 
 /**
  * Implements hook_tfa_ready_require().
+ *
+ * Asked when no code can be checked for an account. One that never finished
+ * the set-up signs in with its password, and tfa_basic_init() leads it to the
+ * set-up page where it has to have a second step. One that did is refused:
+ * its app's key cannot be read here, and the password alone is not enough.
  */
 function tfa_basic_tfa_ready_require($account) {
-  if (tfa_basic_tfa_required($account)) {
-    drupal_set_message(t('Login disallowed. You are required to set up two-factor authentication. Please contact a site administrator.'), 'error');
+  if (tfa_basic_enrolled($account)) {
+    drupal_set_message(tfa_basic_unreadable_message(), 'error');
     return TRUE;
   }
   return FALSE;
 }
 
 /**
+ * What a person reads when the code of their account cannot be checked.
+ */
+function tfa_basic_unreadable_message() {
+  return t('Two-factor sign-in is on for this account, but its codes cannot be checked on this server. Please ask the administrator of the server to switch it off for the account.');
+}
+
+/**
  * Whether TFA is required for the account.
+ *
+ * Of the roles the server's administrator named, and with any of them of the
+ * first account, which may do everything whatever its roles are.
  *
  * @param object $account
  *
  * @return bool
  */
 function tfa_basic_tfa_required($account) {
-  $required = FALSE;
-  $required_roles = variable_get('tfa_basic_roles_require', array());
-  if (!empty($required_roles)) {
-    foreach ($required_roles as $rid => $enabled) {
-      if ($enabled && array_key_exists($rid, $account->roles)) {
-        $required = TRUE;
-        break;
-      }
+  $roles = array_filter(variable_get('tfa_basic_roles_require', array()));
+  return $roles && ($account->uid == 1 || (bool) array_intersect_key($roles, $account->roles));
+}
+
+/**
+ * Whether an account has finished the set-up of its second step.
+ */
+function tfa_basic_enrolled($account) {
+  $data = tfa_basic_get_tfa_data($account);
+  return !empty($data['status']);
+}
+
+/**
+ * The key that hides the apps' keys and the recovery codes in the database.
+ *
+ * A value of its own, made when the module is switched on and kept from then
+ * on, so another private key of Drupal's locks nobody out. It stays in the
+ * database, with what it hides: a panel that is moved, copied or restored has
+ * to go on asking for the same codes.
+ */
+function tfa_basic_secret_key() {
+  return (string) variable_get('tfa_basic_secret_key', '');
+}
+
+/**
+ * The second step of a sign-in that has no page for it.
+ *
+ * For a module that signs people in by another way than the panel's own form.
+ * It runs the checks of that form at its limits: a code works once, and wrong
+ * ones are counted together wherever they were entered. Call it last, when
+ * all else about the sign-in holds, because a right code is used up.
+ *
+ * @param object $account
+ *   The account whose password was right.
+ * @param string $code
+ *   What the person entered: a code from the app or a recovery code.
+ *
+ * @return string
+ *   - right: the sign-in may go on; the code was right, or none is needed.
+ *   - needed: the account has a second step, and there is no code.
+ *   - wrong: the code is wrong or was used before.
+ *   - too many: no code is looked at now.
+ *   - not set up: the account has to set its second step up in the panel first.
+ *   - unreadable: the account has a second step that cannot be checked here.
+ */
+function tfa_basic_check_sign_in($account, $code) {
+  if (!variable_get('tfa_enabled', 0)) {
+    return 'right';
+  }
+  if (!tfa_basic_enrolled($account)) {
+    return tfa_basic_tfa_required($account) ? 'not set up' : 'right';
+  }
+  module_load_include('inc', 'tfa', 'tfa.form');
+  drupal_static_reset('tfa_get_process');
+  tfa_clear_context($account);
+  $tfa = tfa_get_process($account);
+  $code = preg_replace('/\s+/', '', (string) $code);
+  if (!$tfa->ready()) {
+    $said = 'unreadable';
+  }
+  elseif ($code === '') {
+    $said = 'needed';
+  }
+  elseif (_tfa_hit_flood($tfa)) {
+    $said = 'too many';
+  }
+  else {
+    if (strlen($code) > 6 && $tfa->hasFallback()) {
+      // As the button for a recovery code does on the page.
+      $button = array('values' => array('op' => 'fallback', 'fallback' => 'fallback'));
+      $tfa->submitForm(array(), $button);
+    }
+    $entered = array('values' => array('code' => $code, 'recover' => $code));
+    if ($tfa->validateForm(array(), $entered)) {
+      $tfa->finalize();
+      tfa_forget_wrong_codes($account);
+      $said = 'right';
+    }
+    else {
+      tfa_count_wrong_code($account);
+      $said = 'wrong';
     }
   }
-  return $required;
+  tfa_clear_context($account);
+  return $said;
 }
 
 /**
  * Implements hook_form_FORM_ID_alter().
  */
 function tfa_basic_form_tfa_form_alter(&$form, &$form_state, $form_id) {
-  // Add validation handler for fallback awareness.
-  $form['#validate'][] = '_tfa_basic_form_validate';
-}
-
-/**
- * Validation handler to encourage use of fallback if there are form errors.
- */
-function _tfa_basic_form_validate($form, &$form_state) {
-  $errors = form_get_errors();
-  if (!empty($errors) && !empty($form_state['values']['code']) && isset($form['actions']['fallback'])) {
-    drupal_set_message(t("If you are having trouble click \"Can't access your account?\" for further authentication options."), 'warning');
+  if (isset($form['actions']['fallback'])) {
+    $form['actions']['fallback']['#value'] = t('Use a recovery code');
   }
 }
 
@@ -207,8 +310,9 @@ function _tfa_basic_form_validate($form, &$form_state) {
  * @code
  *   array(
  *     'status' => TRUE,
+ *     'saved' => 1700000000,
  *     'data' => array(
- *       'primary' => 'app',
+ *       'plugins' => array('tfa_basic_totp', 'tfa_basic_recovery_code'),
  *     ),
  *   )
  * @endcode
@@ -277,67 +381,87 @@ function tfa_basic_setup_save_data($account, $data = array()) {
 }
 
 /**
+ * Switches the second step off for one account, whoever asks for it.
+ *
+ * What the app and the recovery codes were is forgotten, and so are the wrong
+ * codes that were counted. The account gets a mail.
+ *
+ * @return int
+ *   How many unused recovery codes went.
+ */
+function tfa_basic_switch_off($account) {
+  $unused = (int) db_query('SELECT COUNT(*) FROM {tfa_recovery_code} WHERE uid = :uid AND used = 0', array(':uid' => $account->uid))->fetchField();
+  tfa_basic_setup_save_data($account, array('status' => FALSE));
+  db_delete('tfa_totp_seed')->condition('uid', $account->uid)->execute();
+  db_delete('tfa_recovery_code')->condition('uid', $account->uid)->execute();
+  db_delete('flood')
+    ->condition(db_or()
+      ->condition(db_and()->condition('event', 'tfa_account')->condition('identifier', $account->uid))
+      ->condition(db_and()->condition('event', 'tfa_user')->condition(db_or()
+        ->condition('identifier', $account->uid)
+        ->condition('identifier', $account->uid . '-%', 'LIKE'))))
+    ->execute();
+  watchdog('tfa_basic', 'Two-factor sign-in switched off for %name.', array('%name' => $account->name), WATCHDOG_NOTICE);
+  drupal_mail('tfa_basic', 'tfa_basic_disabled_configuration', $account->mail, user_preferred_language($account), array('account' => $account));
+  return $unused;
+}
+
+/**
+ * Sets what a panel with two-factor sign-in asks of its accounts.
+ *
+ * @param bool $require
+ *   Whether the administrator role has to have it. Everybody else chooses.
+ *
+ * @return bool
+ *   Whether the panel asked for something else before.
+ */
+function tfa_basic_set_mode($require) {
+  $before = array((bool) variable_get('tfa_enabled', 0), variable_get('tfa_basic_roles_require', array()));
+  $roles = array();
+  if ($require) {
+    // Without such a role the first account is asked all the same.
+    $rid = (int) variable_get('user_admin_role', 0);
+    $roles[$rid ? $rid : 'none'] = 1;
+  }
+  variable_set('tfa_validate_plugin', 'tfa_basic_totp');
+  variable_set('tfa_fallback_plugins', array('tfa_basic_recovery_code'));
+  variable_set('tfa_login_plugins', array());
+  variable_set('tfa_basic_roles_require', $roles);
+  user_role_grant_permissions(DRUPAL_AUTHENTICATED_RID, array('setup own tfa'));
+  // Last: from here on the sign-in asks for codes.
+  variable_set('tfa_enabled', 1);
+  if (!$before[0]) {
+    // It was off for a while. Who has a second step and came in without it
+    // signs in again.
+    $uids = db_query('SELECT uid FROM {tfa_user_settings} WHERE status = 1')->fetchCol();
+    foreach (user_load_multiple($uids) as $account) {
+      drupal_session_destroy_uid($account->uid);
+      module_invoke_all('tfa_basic_set_up', $account);
+    }
+  }
+  return $before != array(TRUE, $roles);
+}
+
+/**
  * Implements hook_mail().
  */
 function tfa_basic_mail($key, &$message, $params) {
+  $options = array('langcode' => $message['language']->language);
+  $words = array('@name' => $params['account']->name, '@panel' => url('', array('absolute' => TRUE, 'language' => $message['language'])));
   switch ($key) {
     case 'tfa_basic_tfa_enabled':
-      $message['subject'] = t('Your @site_name account now has two-factor authentication', array('@site_name' => variable_get('site_name', 'Drupal')));
-      $message['body']['body'] = tfa_basic_tfa_enabled_body($message, $params);
+      $message['subject'] = t('Two-factor sign-in is set up for your account', array(), $options);
+      $message['body'][] = t('Two-factor sign-in was set up for the account @name on @panel. From now on this account needs a code from the app after the password.', $words, $options);
+      $message['body'][] = t('Keep the recovery codes in a safe place: one of them lets you in if you lose your phone.', array(), $options);
       break;
 
     case 'tfa_basic_disabled_configuration':
-      $message['subject'] = t('Your @site_name account no longer has two-factor authentication', array('@site_name' => variable_get('site_name', 'Drupal')));
-      $message['body']['body'] = tfa_basic_tfa_disabled_body($message, $params);
+      $message['subject'] = t('Two-factor sign-in is switched off for your account', array(), $options);
+      $message['body'][] = t('Two-factor sign-in was switched off for the account @name on @panel. This account now signs in with the password alone.', $words, $options);
       break;
 
+    default:
+      return;
   }
-}
-
-/**
- * Returns text appropriate for an email when someone has enabled tfa.
- *
- * @param array $message
- *   The message, must include the language.
- * @param array $params
- *   Parameters from drupal_mail. Must include the account.
- *
- * @return string
- *   Message body.
- */
-function tfa_basic_tfa_enabled_body($message, $params) {
-  $text = t("[user:name],
-
-Thanks for configuring two-factor authentication on your @site_name account!
-
-This additional level of security will help to ensure that only you are able to log in to your account.
-
-If you ever lose the device you configured, you should act quickly to delete its association with this account.
-
--- @site_name team", array('@site_name' => variable_get('site_name', 'Drupal')));
-
-  return token_replace($text, array('user' => $params['account']), array('language' => $message['language'], 'sanitize' => FALSE, 'clear' => TRUE));
-}
-
-/**
- * Returns text appropriate for an email when someone has disabled tfa.
- *
- * @param array $message
- *   The message, must include the language.
- * @param array $params
- *   Parameters from drupal_mail. Must include the account.
- *
- * @return string
- *   Message body.
- */
-function tfa_basic_tfa_disabled_body($message, $params) {
-  $text = t("[user:name],
-
-Two-factor authentication has been disabled on your account.
-
-If you did not take this action, please contact a site administrator immediately.
-
--- @site_name team", array('@site_name' => variable_get('site_name', 'Drupal')));
-
-  return token_replace($text, array('user' => $params['account']), array('language' => $message['language'], 'sanitize' => FALSE, 'clear' => TRUE));
+  $message['body'][] = t('If you did not ask for this, change your password and tell the administrator of the server.', array(), $options);
 }

@@ -121,8 +121,10 @@ function tfa_basic_schema() {
       ),
     ),
     'primary key' => array('cid'),
-    'indexes' => array(
+    'unique keys' => array(
       'uid_code' => array('uid', 'code_hash'),
+    ),
+    'indexes' => array(
       'time_accepted' => array('time_accepted'),
     ),
   );
@@ -234,6 +236,37 @@ function tfa_basic_update_7003() {
 }
 
 /**
+ * Let the database take each used code once.
+ */
+function tfa_basic_update_7004() {
+  // Codes of the last day, of a module that was not used here.
+  db_truncate('tfa_accepted_code')->execute();
+  db_drop_index('tfa_accepted_code', 'uid_code');
+  db_add_unique_key('tfa_accepted_code', 'uid_code', array('uid', 'code_hash'));
+}
+
+/**
+ * Implements hook_enable().
+ *
+ * The key is made here and nowhere else, so it is in no command line and no
+ * log. Switched off and on again, the module finds the one it had.
+ */
+function tfa_basic_enable() {
+  if (strlen(tfa_basic_secret_key()) < 32) {
+    variable_set('tfa_basic_secret_key', substr(drupal_random_key(), 0, 32));
+  }
+}
+
+/**
+ * Implements hook_disable().
+ *
+ * The tfa module without this one could check nobody's code.
+ */
+function tfa_basic_disable() {
+  variable_set('tfa_enabled', 0);
+}
+
+/**
  * Implements hook_uninstall().
  */
 function tfa_basic_uninstall() {
@@ -241,5 +274,5 @@ function tfa_basic_uninstall() {
   variable_del('tfa_basic_secret_key');
   variable_del('tfa_basic_time_skew');
   variable_del('tfa_recovery_codes_amount');
-  variable_del('tfa_basic_name_prefix');
+  variable_del('tfa_basic_roles_require');
 }
