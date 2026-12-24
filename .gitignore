@@ -2,3 +2,5 @@
 .DS_Store
 themes/*
 modules/*
+# Our own copies of modules no longer released elsewhere.
+!modules/boa/
