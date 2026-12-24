@@ -611,7 +611,8 @@ abstract class TfaBasePlugin {
   /**
    * Encrypt a plaintext string.
    *
-   * Should be used when writing codes to storage.
+   * Should be used when writing codes to storage. OpenSSL only: what one PHP
+   * version writes, every other has to read, and Mcrypt is gone since PHP 7.2.
    *
    * @param string $text
    *   The plaintext to be encrypted.
@@ -620,47 +621,19 @@ abstract class TfaBasePlugin {
    *   The encrypted text.
    */
   protected function encrypt($text) {
-    // Backwards compatibility with Mcrypt.
-    if (!extension_loaded('openssl') && extension_loaded('mcrypt')) {
-      return $this->encryptWithMcrypt($text);
+    if (!extension_loaded('openssl') || strlen((string) $this->encryptionKey) < 32) {
+      throw new Exception('The second sign-in step cannot store its data: no OpenSSL in PHP, or no key.');
     }
     $iv = drupal_random_bytes(16);
-    // Using 1 instead of the constant OPENSSL_RAW_DATA, for PHP 5.3.
-    $ciphertext = openssl_encrypt($text, 'aes-256-cbc', $this->encryptionKey, 1, $iv);
-    $crypto_data = array(
+    $ciphertext = openssl_encrypt($text, 'aes-256-cbc', $this->encryptionKey, OPENSSL_RAW_DATA, $iv);
+    if ($ciphertext === FALSE) {
+      throw new Exception('The second sign-in step cannot store its data: OpenSSL failed.');
+    }
+    return drupal_json_encode(array(
       'version' => self::CRYPT_VERSION,
       'iv_base64' => base64_encode($iv),
       'ciphertext_base64' => base64_encode($ciphertext),
-    );
-    $json_encoded_crypto_data = drupal_json_encode($crypto_data);
-    return $json_encoded_crypto_data;
-  }
-
-  /**
-   * Encrypt using the deprecated Mcrypt extension.
-   *
-   * @param string $text
-   *   The text to encrypt.
-   *
-   * @return string
-   *   The text encrypted using Mcrypt.
-   */
-  protected function encryptWithMcrypt($text) {
-    $td = mcrypt_module_open('rijndael-128', '', 'cbc', '');
-    $iv = drupal_random_bytes(mcrypt_enc_get_iv_size($td));
-
-    $key = substr($this->encryptionKey, 0, mcrypt_enc_get_key_size($td));
-
-    mcrypt_generic_init($td, $key, $iv);
-    // Encrypt with message length so decryption can return message without
-    // padding.
-    $text = strlen($text) . '|' . $text;
-    $data = mcrypt_generic($td, $text);
-
-    mcrypt_generic_deinit($td);
-    mcrypt_module_close($td);
-
-    return $iv . $data;
+    ));
   }
 
   /**
@@ -676,85 +649,12 @@ abstract class TfaBasePlugin {
    */
   protected function decrypt($data) {
     $crypto_data = drupal_json_decode($data);
-    if (empty($crypto_data['version']) || empty($crypto_data['iv_base64']) || empty($crypto_data['ciphertext_base64'])) {
-      // Backwards compatibility with the old Mcrypt scheme.
-      if (extension_loaded('mcrypt')) {
-        return $this->decryptLegacyDataWithMcrypt($data);
-      }
-      if (extension_loaded('openssl')) {
-        return $this->decryptLegacyDataWithOpenSSL($data);
-      }
-
+    if (!extension_loaded('openssl') || empty($crypto_data['version']) || empty($crypto_data['iv_base64']) || empty($crypto_data['ciphertext_base64'])) {
       return '';
     }
-
     $iv = base64_decode($crypto_data['iv_base64']);
     $ciphertext = base64_decode($crypto_data['ciphertext_base64']);
-    return openssl_decrypt($ciphertext, 'aes-256-cbc', $this->encryptionKey, TRUE, $iv);
-  }
-
-  /**
-   * Decrypt using the deprecated Mcrypt extension.
-   *
-   * @param string $data
-   *   The data to be decrypted.
-   *
-   * @return string
-   *   The plaintext, or empty string on failure.
-   */
-  protected function decryptLegacyDataWithMcrypt($data) {
-    $td = mcrypt_module_open('rijndael-128', '', 'cbc', '');
-    $iv = substr($data, 0, mcrypt_enc_get_iv_size($td));
-
-    $data = substr($data, mcrypt_enc_get_iv_size($td));
-    $key = substr($this->encryptionKey, 0, mcrypt_enc_get_key_size($td));
-
-    mcrypt_generic_init($td, $key, $iv);
-
-    $decrypted_text = mdecrypt_generic($td, $data);
-    // Return only the message and none of its padding.
-    list($length, $padded_data) = explode('|', $decrypted_text, 2);
-    $text = substr($padded_data, 0, $length);
-
-    mcrypt_generic_deinit($td);
-    mcrypt_module_close($td);
-
-    return $text;
-  }
-
-  /**
-   * Use OpenSSL to decrypt data that was originally encrypted with Mcrypt.
-   *
-   * As used by an earlier version of this module.
-   *
-   * @param string $data
-   *   The data to be decrypted.
-   *
-   * @return string
-   *   The plaintext, or empty string on failure.
-   *
-   * phpcs:disable Drupal.NamingConventions.ValidFunctionName.ScopeNotCamelCaps
-   */
-  protected function decryptLegacyDataWithOpenSSL($data) {
-    // Based on return value of mcrypt_enc_get_key_size($td).
-    $key_size = 32;
-    // Based on return value of mcrypt_enc_get_iv_size($td).
-    $iv_size = 16;
-    $key = substr($this->encryptionKey, 0, $key_size);
-    $iv = substr($data, 0, $iv_size);
-    $data = substr($data, $iv_size);
-    // Using 3 instead of the constant OPENSSL_NO_PADDING, for PHP 5.3.
-    $decrypted_text = openssl_decrypt($data, 'aes-256-cbc', $key, 3, $iv);
-
-    // Return only the message and none of its padding.
-    if (strpos($decrypted_text, '|') !== FALSE) {
-      list($length, $padded_data) = explode('|', $decrypted_text, 2);
-      $decrypted_text = substr($padded_data, 0, (int) $length);
-      return $decrypted_text;
-    }
-    else {
-      return '';
-    }
+    return (string) openssl_decrypt($ciphertext, 'aes-256-cbc', $this->encryptionKey, OPENSSL_RAW_DATA, $iv);
   }
 
 }
