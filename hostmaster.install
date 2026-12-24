@@ -332,8 +332,8 @@ function hostmaster_place_blocks($theme) {
  * module_disable() takes every module that depends on the ones it is given
  * with it. A settings feature that still lists Overlay would go off too, with
  * the panel's permissions and variables, so nothing is touched while such a
- * module is on. BOA calls this at the end of every upgrade: Overlay goes off
- * at the first one that finds nothing left that needs it.
+ * module is on. BOA calls this at the end of every upgrade of an account's
+ * panel: Overlay goes off at the first one that finds nothing left that needs it.
  *
  * @return array
  *   Names of the enabled modules that need Overlay; empty when it is off.
@@ -365,7 +365,7 @@ function hostmaster_overlay_off() {
 function hostmaster_update_7000() {
   $needed_by = hostmaster_overlay_off();
   if ($needed_by) {
-    return t('Overlay stays on, these modules still need it: @modules. The next upgrade tries again.', array('@modules' => implode(', ', $needed_by)));
+    return t('Overlay stays on, these modules still need it: @modules.', array('@modules' => implode(', ', $needed_by)));
   }
   return t('Overlay is off: confirm forms and task logs open as full pages.');
 }
