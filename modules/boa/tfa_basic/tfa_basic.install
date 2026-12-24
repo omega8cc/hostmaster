@@ -57,54 +57,6 @@ function tfa_basic_schema() {
     'primary key' => array('uid'),
   );
 
-  $schema['tfa_trusted_browser'] = array(
-    'fields' => array(
-      'did' => array(
-        'type' => 'serial',
-        'unsigned' => TRUE,
-        'not null' => TRUE,
-      ),
-      'uid' => array(
-        'type' => 'int',
-        'unsigned' => TRUE,
-        'not null' => TRUE,
-        'default' => 0,
-      ),
-      'value' => array(
-        'type' => 'varchar',
-        'length' => 160,
-        'not null' => TRUE,
-        'default' => '',
-      ),
-      'created' => array(
-        'type' => 'int',
-        'not null' => TRUE,
-        'default' => 0,
-      ),
-      'last_used' => array(
-        'type' => 'int',
-        'not null' => TRUE,
-        'default' => 0,
-      ),
-      'ip' => array(
-        'type' => 'varchar',
-        'length' => 60,
-        'not null' => TRUE,
-        'default' => '',
-      ),
-      'name' => array(
-        'type' => 'varchar',
-        'length' => 255,
-        'not null' => TRUE,
-        'default' => '',
-      ),
-    ),
-    'primary key' => array('did'),
-    'indexes' => array(
-      'browser' => array('uid', 'value'),
-    ),
-  );
-
   $schema['tfa_recovery_code'] = array(
     'fields' => array(
       'id' => array(
@@ -289,10 +241,5 @@ function tfa_basic_uninstall() {
   variable_del('tfa_basic_secret_key');
   variable_del('tfa_basic_time_skew');
   variable_del('tfa_recovery_codes_amount');
-  variable_del('tfa_basic_trust_cookie_expiration');
   variable_del('tfa_basic_name_prefix');
-  variable_del('tfa_basic_cookie_name');
-  variable_del('tfa_basic_twilio_account_sid');
-  variable_del('tfa_basic_twilio_account_token');
-  variable_del('tfa_basic_sms_nanp_validate');
 }

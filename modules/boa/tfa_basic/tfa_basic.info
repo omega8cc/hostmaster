@@ -1,5 +1,7 @@
 name = "TFA Basic Plugins"
-description = "TFA plugins for Time-based One Time Passwords, Trusted Browsers, Recovery Codes, and Twilio SMS"
+description = "A code from an app, or a recovery code, as the second step of the sign-in."
+; Switched on and off by the server's administrator, never on the modules page.
+hidden = TRUE
 core = 7.x
 
 dependencies[] = tfa
@@ -8,10 +10,6 @@ test_dependencies[] = tfa
 files[] = tests/tfa_basic.test
 
 files[] = includes/tfa_totp.inc
-files[] = includes/tfa_trusted_browser.inc
 files[] = includes/tfa_recovery.inc
-files[] = includes/tfa_sms.inc
-files[] = includes/tfa_help.inc
 
 files[] = includes/googleauthenticator/GoogleAuthenticator.php
-files[] = includes/twilio-php/Services/Twilio.php
