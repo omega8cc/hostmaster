@@ -19,7 +19,10 @@ anywhere. A new release of either is taken in as one commit with its files as
 released, then the changes below on top of it.
 
 They are off in every panel until the administrator of the server switches
-two-factor sign-in on. The security notices they answer:
+two-factor sign-in on. One kind of panel has them on without that: its package
+brought tfa 7.x-2.1 and tfa_basic 7.x-1.1 until October 2026, off, and somebody
+switched them on in its list of modules. There they stay on, and what the
+accounts set up goes on working. The security notices they answer:
 
   SA-CONTRIB-2024-043  a new session before the code is asked for: in tfa 7.x-2.4
   SA-CONTRIB-2025-085  nobody reads another account's recovery codes: in tfa_basic
@@ -64,7 +67,9 @@ tfa_basic
   - Whoever has to have it is led to the set-up page after the password. The
     release refused the sign-in.
   - Keys and codes are hidden with a key of the module's own, kept in the database
-    with them, so that a moved or restored panel still reads them.
+    with them, so that a moved or restored panel still reads them. On a
+    panel that had the release on it is the key the release used, Drupal's
+    private one unless it was given another.
   - tfa_basic_check_sign_in() for a sign-in that has no page, and the Drush commands
     two-factor-off, two-factor-state and two-factor-mode.
   - The rows of a deleted account go with it.

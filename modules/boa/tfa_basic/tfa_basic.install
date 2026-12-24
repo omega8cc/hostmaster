@@ -236,10 +236,16 @@ function tfa_basic_update_7003() {
 }
 
 /**
- * Let the database take each used code once.
+ * Keep the key of a panel that had the release on; take each used code once.
  */
 function tfa_basic_update_7004() {
-  // Codes of the last day, of a module that was not used here.
+  // The release hid what it stored with Drupal's private key, unless it was
+  // given another one. Without it nobody who set it up then could sign in.
+  if ((string) variable_get('tfa_basic_secret_key', '') === '') {
+    variable_set('tfa_basic_secret_key', drupal_get_private_key());
+  }
+  // Codes of the last day. One noted twice would stop the unique key, and none
+  // is good for longer than minutes.
   db_truncate('tfa_accepted_code')->execute();
   db_drop_index('tfa_accepted_code', 'uid_code');
   db_add_unique_key('tfa_accepted_code', 'uid_code', array('uid', 'code_hash'));
