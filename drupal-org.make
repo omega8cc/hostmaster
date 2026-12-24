@@ -142,8 +142,12 @@ projects[hosting_custom_settings][download][url] = "/opt/tmp/make_local/hosting_
 
 ; projects[tfa][download][type] = "copy"
 ; projects[tfa_basic][download][type] = "copy"
+; Not from here: the profile carries BOA's own copies in modules/boa, see
+; modules/boa/README.txt. The old ones, tfa 7.x-2.1 with SA-CONTRIB-2024-043
+; and tfa_basic 7.x-1.1, must not come back.
+
 ; libraries[qrcodejs][download][type] = "copy"
-; REMOVED, never enabled by BOA; 7.x-2.1 carried SA-CONTRIB-2024-043
+; REMOVED, nothing in the panel loads it
 
 ; libraries[vuejs][download][type] = "copy"
 ; REMOVED, nothing in the panel loads it
