@@ -10,7 +10,7 @@
  */
 function tfa_menu() {
   $items['system/tfa/%user/%'] = array(
-    'title' => 'Two-Factor Authentication',
+    'title' => 'Two-factor sign-in',
     'page callback' => 'tfa_begin_form',
     'page arguments' => array(2),
     'access callback' => 'tfa_entry_access',
@@ -26,14 +26,18 @@ function tfa_menu() {
  * Validate access to TFA code entry form.
  */
 function tfa_entry_access($account, $url_hash) {
-  // Generate a hash for this account.
-  $hash = tfa_login_hash($account);
+  if (user_is_logged_in()) {
+    // The page leads on, see tfa_begin_form().
+    return TRUE;
+  }
   $context = tfa_get_context($account);
-  if ((isset($context['expires']) && REQUEST_TIME > $context['expires']) || empty($context['expires'])) {
-    drupal_set_message(t('TFA session has expired.'));
+  // Another sign-in of the account and a new password change the hash.
+  if (empty($context['expires']) || REQUEST_TIME > $context['expires'] || $context['uid'] !== $account->uid
+    || !$account->status || tfa_login_hash($account) !== $url_hash) {
+    drupal_set_message(t('This sign-in took too long or is over. Please <a href="@url">sign in again</a>.', array('@url' => url('user'))), 'warning');
     return FALSE;
   }
-  return $hash === $url_hash && !empty($context) && $context['uid'] === $account->uid;
+  return TRUE;
 }
 
 /**
@@ -131,6 +135,9 @@ function tfa_start_context($account) {
  */
 function tfa_clear_context($account) {
   unset($_SESSION['tfa'][$account->uid]);
+  if (empty($_SESSION['tfa'])) {
+    unset($_SESSION['tfa']);
+  }
 }
 
 /**
@@ -345,9 +352,18 @@ function tfa_user_login(&$edit, $account) {
     // Allow other modules to act on login when account is not set up for TFA.
     $require_tfa = array_filter(module_invoke_all('tfa_ready_require', $account));
     if (!empty($require_tfa)) {
+      // Why it is refused has to outlive the session that ends here.
+      $messages = drupal_get_messages();
       tfa_logout();
+      foreach ($messages as $type => $texts) {
+        foreach ($texts as $text) {
+          drupal_set_message($text, $type);
+        }
+      }
       drupal_goto('user');
     }
+    // The sign-in of an account without a second step leaves no trace of this.
+    tfa_clear_context($account);
   }
   else {
     // User has been authenticated so force logout and redirect to TFA form.
@@ -446,21 +462,6 @@ function tfa_forget_wrong_codes($account) {
 }
 
 /**
- * Implements hook_help().
- */
-function tfa_help($path, $arg) {
-  $link = '<p>' . t('For up-to-date help see the <a href="!url">TFA module documentation</a> on drupal.org.', array('!url' => url('http://drupal.org/node/1663240'))) . '</p>';
-  switch ($path) {
-    case 'admin/help#tfa':
-      $output = '<h3>' . t('Two-factor Authentication for Drupal') . '</h3>';
-      $output .= '<p>' . t('TFA is a base module for providing two-factor authentication for your Drupal site. As such it provides a framework for specific TFA plugins that act during user authentication to confirm a "second factor" for the user.') . '<p>';
-      // @todo include explanations on TFA module variables and fallback ordering
-      $output .= $link;
-      return $output;
-  }
-}
-
-/**
  * Generate account hash to access the TFA form.
  *
  * @param object $account
@@ -485,7 +486,7 @@ function tfa_menu_site_status_alter(&$menu_site_status, $path) {
     $account = user_load($matches[1]);
     // Allow user to use TFA if user has permission to use site in maintenance
     // mode.
-    if (user_access('access site in maintenance mode', $account)) {
+    if ($account && user_access('access site in maintenance mode', $account)) {
       $menu_site_status = MENU_SITE_ONLINE;
     }
   }

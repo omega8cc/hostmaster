@@ -12,6 +12,11 @@
  *   User account object.
  */
 function tfa_begin_form($account) {
+  if (user_is_logged_in()) {
+    // Back at this page after the sign-in, or led back by the sign-in block.
+    unset($_GET['destination']);
+    drupal_goto('user');
+  }
   return drupal_get_form('tfa_form', $account);
 }
 
@@ -23,11 +28,7 @@ function tfa_begin_form($account) {
 function tfa_form($form, $form_state, $account) {
   $tfa = tfa_get_process($account);
 
-  // Check flood tables.
-  if (_tfa_hit_flood($tfa)) {
-    module_invoke_all('tfa_flood_hit', $tfa->getContext());
-    return drupal_access_denied();
-  }
+  _tfa_stop_at_flood($tfa);
   // Get TFA plugins form.
   $form = $tfa->getForm($form, $form_state);
   if ($tfa->hasFallback()) {
@@ -54,23 +55,44 @@ function tfa_form($form, $form_state, $account) {
  * Invokes plugin validateForm() and getErrorMessages().
  */
 function tfa_form_validate($form, &$form_state) {
+  $account = $form['account']['#value'];
+  // The form of a recovery code comes from the form cache, where tfa_form() is
+  // not asked again: whose page this is and how many codes were wrong is
+  // looked at here too, before the code is.
+  if ((int) $account->uid !== (int) arg(2)) {
+    drupal_access_denied();
+    drupal_exit();
+  }
+  $tfa = tfa_get_process($account);
+  _tfa_stop_at_flood($tfa);
+
   // No validation when issuing fallback.
   if (isset($form_state['values']['fallback']) && $form_state['values']['op'] === $form_state['values']['fallback']) {
     return;
   }
-  $account = $form['account']['#value'];
-  $tfa = tfa_get_process($account);
+  if (form_get_errors()) {
+    // An empty field is no wrong code.
+    return;
+  }
 
   if (!$tfa->validateForm($form, $form_state)) {
     foreach ($tfa->getErrorMessages() as $element => $message) {
       form_set_error($element, $message);
     }
     tfa_count_wrong_code($account);
+    _tfa_stop_at_flood($tfa);
+  }
+}
 
-    if (_tfa_hit_flood($tfa)) {
-      module_invoke_all('tfa_flood_hit', $tfa->getContext());
-      return drupal_access_denied();
-    }
+/**
+ * Answers with a page that says so where no code is looked at any more.
+ */
+function _tfa_stop_at_flood($tfa) {
+  if (_tfa_hit_flood($tfa)) {
+    module_invoke_all('tfa_flood_hit', $tfa->getContext());
+    // The page is the whole answer.
+    drupal_access_denied();
+    drupal_exit();
   }
 }
 
