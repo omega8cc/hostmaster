@@ -65,8 +65,7 @@ function tfa_form_validate($form, &$form_state) {
     foreach ($tfa->getErrorMessages() as $element => $message) {
       form_set_error($element, $message);
     }
-    $identifier = variable_get('user_failed_login_identifier_uid_only', FALSE) ? $account->uid : $account->uid . '-' . ip_address();
-    flood_register_event('tfa_user', variable_get('tfa_user_window', 900), $identifier);
+    tfa_count_wrong_code($account);
 
     if (_tfa_hit_flood($tfa)) {
       module_invoke_all('tfa_flood_hit', $tfa->getContext());
@@ -187,12 +186,18 @@ function _tfa_hit_flood($tfa) {
 
   // Check user specific flood.
   if (!flood_is_allowed('tfa_user', variable_get('tfa_user_threshold', 6), $user_window, $identifier)) {
-    drupal_set_message(t('You have reached the threshold for incorrect code entry attempts. Please try again in !time minutes.', array('!time' => round($user_window / 60))), 'error');
+    drupal_set_message(t('Too many wrong codes. Please try again in @time minutes.', array('@time' => round($user_window / 60))), 'error');
+    return TRUE;
+  }
+  // Check the account from every address together: one that asks from many
+  // addresses has no more attempts than one that asks from a few.
+  elseif (!flood_is_allowed('tfa_account', variable_get('tfa_account_threshold', 50), variable_get('tfa_account_window', 86400), $context['uid'])) {
+    drupal_set_message(t('Too many wrong codes were entered for this account in the last 24 hours. Please try again tomorrow, or ask the administrator of the server.'), 'error');
     return TRUE;
   }
   // Check entire process flood.
   elseif (!flood_is_allowed('tfa_begin', variable_get('tfa_begin_threshold', 6), $window)) {
-    drupal_set_message(t('You have reached the threshold for TFA attempts. Please try again in !time minutes.', array('!time' => round($window / 60))), 'error');
+    drupal_set_message(t('Too many sign-ins were started without a code. Please try again in @time minutes.', array('@time' => round($window / 60))), 'error');
     return TRUE;
   }
   // Check TFA plugin flood.

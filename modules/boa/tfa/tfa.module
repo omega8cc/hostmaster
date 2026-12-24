@@ -279,9 +279,8 @@ function tfa_login_submit($form, &$form_state) {
     // Regenerate the session ID to prevent against session fixation attacks.
     drupal_session_regenerate();
 
-    // Restart flood levels, session context, and TFA process.
-    $identifier = variable_get('user_failed_login_identifier_uid_only', FALSE) ? $account->uid : $account->uid . '-' . ip_address();
-    flood_clear_event('tfa_user', $identifier);
+    // Restart session context and TFA process. Wrong codes go on counting:
+    // the right password must not give a fresh set of attempts.
     flood_register_event('tfa_begin');
     tfa_start_context($account);
     $tfa = tfa_get_process($account);
@@ -353,9 +352,8 @@ function tfa_user_login(&$edit, $account) {
   else {
     // User has been authenticated so force logout and redirect to TFA form.
     tfa_logout();
-    // Restart flood levels, session context, and TFA process.
-    $identifier = variable_get('user_failed_login_identifier_uid_only', FALSE) ? $account->uid : $account->uid . '-' . ip_address();
-    flood_clear_event('tfa_user', $identifier);
+    // Restart session context and TFA process. Wrong codes go on counting:
+    // the right password must not give a fresh set of attempts.
     flood_register_event('tfa_begin');
     tfa_start_context($account);
     $tfa = tfa_get_process($account);
@@ -419,12 +417,32 @@ function tfa_login($account) {
   tfa_clear_context($user);
   $_SESSION['tfa'][$user->uid]['login'] = TRUE;
 
-  // Truncate flood for user.
+  tfa_forget_wrong_codes($account);
+  $edit = array();
+  user_module_invoke('login', $edit, $user);
+}
+
+/**
+ * Counts a wrong code: for the account at this address, and for the account.
+ *
+ * Only somebody who gave the right password gets this far, so nobody else can
+ * use up an account's attempts.
+ */
+function tfa_count_wrong_code($account) {
+  $identifier = variable_get('user_failed_login_identifier_uid_only', FALSE) ? $account->uid : $account->uid . '-' . ip_address();
+  flood_register_event('tfa_user', variable_get('tfa_user_window', 900), $identifier);
+  flood_register_event('tfa_account', variable_get('tfa_account_window', 86400), $account->uid);
+}
+
+/**
+ * Forgets the wrong codes of an account at this address after a right one.
+ *
+ * Those counted for the account from everywhere run out by themselves.
+ */
+function tfa_forget_wrong_codes($account) {
   flood_clear_event('tfa_begin');
   $identifier = variable_get('user_failed_login_identifier_uid_only', FALSE) ? $account->uid : $account->uid . '-' . ip_address();
   flood_clear_event('tfa_user', $identifier);
-  $edit = array();
-  user_module_invoke('login', $edit, $user);
 }
 
 /**

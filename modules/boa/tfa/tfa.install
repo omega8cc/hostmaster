@@ -16,6 +16,8 @@ function tfa_uninstall() {
   variable_del('tfa_validate_threshold');
   variable_del('tfa_begin_threshold');
   variable_del('tfa_flood_window');
+  variable_del('tfa_account_threshold');
+  variable_del('tfa_account_window');
   // This variable used to exist.
   variable_del('tfa_required');
   variable_del('tfa_enabled');
